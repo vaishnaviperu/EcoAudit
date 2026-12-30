@@ -1,0 +1,32 @@
+[
+  {
+    "domain": "water",
+    "rule": "The facility shall record effluent pH daily.",
+    "evidence": "Effluent register: pH recorded on each of the 30 days of June 2026.",
+    "expected": "supported"
+  },
+  {
+    "domain": "waste",
+    "rule": "The occupier shall keep a signed manifest for every hazardous waste consignment.",
+    "evidence": "Verified site profile: the facility is the occupier responsible for these hazardous waste consignments. Three consignments left in June 2026. Signed manifests are filed for two; the third manifest is unsigned.",
+    "expected": "non_compliance_indicator"
+  },
+  {
+    "domain": "air",
+    "rule": "The facility shall keep boiler stack particulate matter at or below 150 mg per cubic metre.",
+    "evidence": "Boiler stack test, June 2026: particulate matter measured at 240 mg per cubic metre.",
+    "expected": "non_compliance_indicator"
+  },
+  {
+    "domain": "energy",
+    "rule": "The facility shall complete an energy audit every year.",
+    "evidence": "",
+    "expected": "insufficient_evidence"
+  },
+  {
+    "domain": "reporting",
+    "rule": "Facilities that discharge effluent shall file a quarterly discharge report.",
+    "evidence": "Verified site description: the facility is a dry warehouse that generates and discharges no effluent.",
+    "expected": "not_applicable"
+  }
+]

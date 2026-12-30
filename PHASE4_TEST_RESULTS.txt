@@ -1,0 +1,61 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0 -- /home/claude/venv/bin/python
+rootdir: /home/claude/p4/backend
+plugins: langsmith-0.18.4, anyio-4.16.0, huggingface_hub-2.8.0
+collecting ... collected 36 items
+
+tests/test_agents.py::test_each_agent PASSED                             [  2%]
+tests/test_agents.py::test_missing_evidence_is_not_non_compliance PASSED [  5%]
+tests/test_agents.py::test_workflow_with_approval PASSED                 [  8%]
+tests/test_agents.py::test_no_regulations_goes_to_review PASSED          [ 11%]
+tests/test_agents.py::test_failure_then_retry_resumes PASSED             [ 13%]
+tests/test_agents.py::test_insufficient_evidence_risk_is_undetermined PASSED [ 16%]
+tests/test_agents.py::test_undetermined_risk_recommends_evidence_collection PASSED [ 19%]
+tests/test_agents.py::test_audit_list_endpoint PASSED                    [ 22%]
+tests/test_agents.py::test_common_facility_requirement_applicability_is_downgraded PASSED [ 25%]
+tests/test_agents.py::test_authorisation_condition_requires_context PASSED [ 27%]
+tests/test_agents.py::test_explicit_authorisation_context_preserves_applicability PASSED [ 30%]
+tests/test_agents.py::test_conditional_requirement_is_not_promoted PASSED [ 33%]
+tests/test_api.py::test_health PASSED                                    [ 36%]
+tests/test_api.py::test_info_hides_key PASSED                            [ 38%]
+tests/test_api.py::test_ready[True-200] PASSED                           [ 41%]
+tests/test_api.py::test_ready[False-503] PASSED                          [ 44%]
+tests/test_api.py::test_gemini_without_key PASSED                        [ 47%]
+tests/test_api.py::test_cors PASSED                                      [ 50%]
+tests/test_compliance.py::test_scenario_pipeline[water] PASSED           [ 52%]
+tests/test_compliance.py::test_scenario_pipeline[waste] PASSED           [ 55%]
+tests/test_compliance.py::test_scenario_pipeline[air] PASSED             [ 58%]
+tests/test_compliance.py::test_scenario_pipeline[energy] PASSED          [ 61%]
+tests/test_compliance.py::test_scenario_pipeline[reporting] PASSED       [ 63%]
+tests/test_compliance.py::test_score_weights_and_bounds PASSED           [ 66%]
+tests/test_compliance.py::test_persistence_traceability_and_history PASSED [ 69%]
+tests/test_phase2.py::test_no_repeated_headers_and_table_values PASSED   [ 72%]
+tests/test_phase2.py::test_no_question_only_chunk PASSED                 [ 75%]
+tests/test_phase2.py::test_semantic_split PASSED                         [ 77%]
+tests/test_phase2.py::test_rewrite_fails_safe PASSED                     [ 80%]
+tests/test_phase2.py::test_citations_validated[sources0-answered-1] PASSED [ 83%]
+tests/test_phase2.py::test_citations_validated[sources1-insufficient_evidence-0] PASSED [ 86%]
+tests/test_phase2.py::test_query_endpoint_without_evidence PASSED        [ 88%]
+tests/test_phase2.py::test_malformed_pdf_raises PASSED                   [ 91%]
+tests/test_rag.py::test_parsers_keep_location PASSED                     [ 94%]
+tests/test_rag.py::test_chunk_size_and_metadata PASSED                   [ 97%]
+tests/test_rag.py::test_upload_search_delete PASSED                      [100%]
+
+============================== 36 passed in 5.28s ==============================
+== migrations (SQLite): upgrade from 0002, check, downgrade, upgrade
+No new upgrade operations detected.
+MIGRATIONS OK
+== frontend build
+
+> ecoaudit-frontend@0.1.0 build
+> tsc --noEmit && vite build
+
+vite v6.4.6 building for production...
+transforming...
+✓ 30 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.47 kB │ gzip:  0.34 kB
+dist/assets/index-D1ngfIkG.css    9.26 kB │ gzip:  2.46 kB
+dist/assets/index-B0uKPr44.js   159.91 kB │ gzip: 50.66 kB
+✓ built in 2.09s

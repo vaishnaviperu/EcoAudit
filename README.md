@@ -30,3 +30,6 @@ See .env.example. CHUNK_STRATEGY (structure|semantic), QUERY_REWRITE, RERANK_ENA
 
 ## Known limitations
 See PHASE2_COMPLETION_REPORT.md.
+
+## Phase 4
+Compliance records and risk history: see PHASE4_REPORT.md.

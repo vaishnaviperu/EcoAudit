@@ -20,7 +20,7 @@ OUT = {"Plan": g.Plan(topics=["water"]),
                                                     g.Requirement(text="bad", source=9)]),
        "Mapping": g.Mapping(relevant=[1], summary="log", missing=[]),
        "Verdict": g.Verdict(status="potential_gap", explanation="gaps", sources=[1]),
-       "Risk": g.Risk(severity=4, environmental_impact=4, urgency=4, rationale="x", uncertainties=[]),
+       "Risk": g.Risk(severity=4, environmental_impact=4, urgency=4, likelihood=4, rationale="x", uncertainties=[]),
        "Action": g.Action(action="Log daily", priority="high", role="EHS", timeline_days=7, rationale="x")}
 BASE = {"audit_id": "a", "owner_id": "local", "objective": "Check water", "jurisdiction": ""}
 
@@ -39,6 +39,63 @@ def test_each_agent():
     state.update(g.risk_assessor(state))
     assert state["risks"][0]["level"] == "high"
     assert g.recommender(state)["actions"][0]["role"] == "EHS"
+
+
+def test_applicability_assessor_marks_verified_false_trigger_not_applicable(monkeypatch):
+    req = {
+        "id": "R1",
+        "text": "Facilities that discharge effluent shall file a quarterly report.",
+        "responsible_party": "facility",
+        "applicability": "conditional",
+        "trigger_condition": "discharge effluent",
+        "citation": HIT,
+    }
+    evidence = {
+        "requirement_id": "R1",
+        "passages": [dict(HIT, text="Verified site description: no effluent is discharged.")],
+        "missing": [],
+    }
+    monkeypatch.setattr(
+        g, "ask",
+        lambda task, data, schema: g.ApplicabilityAssessment(
+            status="not_applicable",
+            explanation="Verified site evidence establishes no effluent discharge.",
+            sources=[1],
+        ),
+    )
+    result = g.applicability_assessor({
+        "requirements": [req],
+        "evidence": [evidence],
+    })
+    assert result["requirements"][0]["applicability_status"] == "not_applicable"
+    finding = g.auditor({
+        "requirements": result["requirements"],
+        "evidence": [evidence],
+    })["findings"][0]
+    assert finding["status"] == "not_applicable"
+    assert len(finding["citations"]) == 2
+
+
+def test_applicability_assessor_keeps_unverified_trigger_unknown():
+    req = {
+        "id": "R1",
+        "text": "The occupier shall keep signed manifests.",
+        "responsible_party": "occupier",
+        "applicability": "conditional",
+        "trigger_condition": "hazardous waste consignment",
+        "citation": HIT,
+    }
+    result = g.applicability_assessor({
+        "requirements": [req],
+        "evidence": [{
+            "requirement_id": "R1",
+            "passages": [],
+            "missing": ["Verify whether facility is the occupier."],
+        }],
+    })
+    assert result["requirements"][0]["applicability_status"] == "unknown"
+
+
 
 def test_missing_evidence_is_not_non_compliance():
     req = {"id": "R1", "text": "x", "citation": HIT}
@@ -61,7 +118,7 @@ def test_workflow_with_approval(client):
     url = start(client)
     assert client.get(url + "/status").json()["status"] == "awaiting_approval"
     assert {r["agent"] for r in client.get(url + "/agents").json()} == {
-        "orchestrator", "researcher", "evidence_analyst", "auditor", "risk_assessor", "recommender"}
+        "orchestrator", "researcher", "evidence_analyst", "applicability_assessor", "auditor", "risk_assessor", "recommender"}
     assert client.get(url + "/findings").json()["actions"]
     assert client.post(url + "/approval", json={"decision": "approve"}).status_code == 202
     assert client.get(url + "/status").json()["status"] == "approved"
@@ -195,3 +252,61 @@ def test_conditional_requirement_is_not_promoted():
     )
     assert applicability == "conditional"
     assert trigger == "Where an accident occurs"
+
+
+def test_researcher_semantic_deduplication_preserves_distinct_duties(monkeypatch):
+    requirements = g.Requirements(requirements=[
+        g.Requirement(
+            text="The facility shall segregate waste at source.",
+            source=1,
+            responsible_party="facility",
+            obligation_type="facility_duty",
+            applicability="confirmed",
+            domain="waste",
+        ),
+        g.Requirement(
+            text="The facility must segregate waste at source.",
+            source=1,
+            responsible_party="facility",
+            obligation_type="facility_duty",
+            applicability="confirmed",
+            domain="waste",
+        ),
+        g.Requirement(
+            text="The facility shall maintain waste records.",
+            source=1,
+            responsible_party="facility",
+            obligation_type="facility_duty",
+            applicability="confirmed",
+            domain="waste",
+        ),
+        g.Requirement(
+            text="The facility shall segregate waste at source.",
+            source=1,
+            responsible_party="facility",
+            obligation_type="conditional_duty",
+            applicability="conditional",
+            trigger_condition="When the facility generates solid waste",
+            domain="waste",
+        ),
+    ])
+
+    monkeypatch.setattr(
+        answer, "generate",
+        lambda system, prompt, schema: requirements
+    )
+    monkeypatch.setattr(store, "search", lambda *a, **k: [HIT])
+
+    state = dict(BASE, topics=["solid waste segregation"])
+    result = g.researcher(state)
+    extracted = result["requirements"]
+
+    assert len(extracted) == 3
+    assert any("segregate waste" in r["text"].lower() for r in extracted)
+    assert any("maintain waste records" in r["text"].lower() for r in extracted)
+    assert any(
+        r["applicability"] == "conditional"
+        and r["trigger_condition"] == "When the facility generates solid waste"
+        for r in extracted
+    )
+    assert all(r["citation"]["document_id"] == HIT["document_id"] for r in extracted)
