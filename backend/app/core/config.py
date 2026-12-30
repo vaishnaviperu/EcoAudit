@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.8-flash"
     embedding_model: str = "gemini-embedding-001"
     embedding_dim: int = 768
-    embedding_batch: int = 50
+    embedding_batch: int = 5
     collection: str = "ecoaudit_chunks"
     upload_dir: str = "data/uploads"
     max_upload_mb: int = 20

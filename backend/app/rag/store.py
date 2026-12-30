@@ -7,28 +7,61 @@ from rank_bm25 import BM25Okapi
 from app.core.config import get_settings
 from app.services.qdrant import get_qdrant
 
+
 def embed(texts, task="RETRIEVAL_DOCUMENT"):
     s = get_settings()
     key = s.gemini_api_key.get_secret_value()
+
     if not key:
         raise ValueError("GEMINI_API_KEY is not set")
+
     vectors = []
-    config = types.EmbedContentConfig(task_type=task, output_dimensionality=s.embedding_dim)
+    config = types.EmbedContentConfig(
+        task_type=task,
+        output_dimensionality=s.embedding_dim
+    )
+
     with genai.Client(api_key=key) as client:
         for i in range(0, len(texts), s.embedding_batch):
-            for attempt in range(4):
+            batch = texts[i:i + s.embedding_batch]
+
+            for attempt in range(6):
                 try:
                     res = client.models.embed_content(
-                        model=s.embedding_model, contents=texts[i:i + s.embedding_batch], config=config)
+                        model=s.embedding_model,
+                        contents=batch,
+                        config=config
+                    )
                     break
+
                 except errors.APIError as exc:
-                    if exc.code not in (429, 500, 503) or attempt == 3:
+                    if exc.code not in (429, 500, 503) or attempt == 5:
                         raise
-                    time.sleep(5 * 2 ** attempt)
-            vectors += [e.values for e in res.embeddings]
-    if len(vectors) != len(texts) or any(len(v) != s.embedding_dim for v in vectors):
+
+                    # Exponential backoff with a longer initial delay.
+                    wait_seconds = min(60 * (2 ** attempt), 300)
+
+                    logging.getLogger(__name__).warning(
+                        "Embedding request failed (%s). "
+                        "Retrying batch %s after %s seconds.",
+                        exc.code, i // s.embedding_batch, wait_seconds
+                    )
+
+                    time.sleep(wait_seconds)
+
+            vectors.extend(e.values for e in res.embeddings)
+
+            # Small pause between successful batches.
+            if i + s.embedding_batch < len(texts):
+                time.sleep(2)
+
+    if len(vectors) != len(texts) or any(
+        len(v) != s.embedding_dim for v in vectors
+    ):
         raise ValueError("Embedding count or dimension mismatch")
+
     return vectors
+
 
 def _collection():
     s, db = get_settings(), get_qdrant()

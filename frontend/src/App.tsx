@@ -1,11 +1,12 @@
 import Documents from "./Documents";
 import Ask from "./Ask";
+import Audits from "./Audits";
 import { useCallback, useEffect, useState } from "react";
 
 type Ready = { checks: Record<string, string> };
 type Info = { version: string; gemini_model: string; gemini_configured: boolean };
 
-const upcoming = [["Audits", 4], ["Findings", 4], ["Risks", 4],
+const upcoming = [["Audits", 3], ["Findings", 4], ["Risks", 4],
   ["Corrective actions", 4], ["Reports", 4], ["Settings", 4]] as const;
 
 export default function App() {
@@ -84,6 +85,7 @@ export default function App() {
         </div>
         <p role="status" className="mt-3">{gemini}</p>
         {info && <p className="mt-6 text-sm text-slate-500">Version {info.version}, model {info.gemini_model}</p>}
+        <Audits />
         <Ask />
         <Documents />
       </main>

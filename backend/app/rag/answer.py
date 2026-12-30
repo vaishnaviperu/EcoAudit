@@ -2,7 +2,8 @@
 import json, logging
 from typing import Literal
 from google import genai
-from google.genai import types
+from google.genai import errors, types
+from tenacity import retry, stop_after_attempt, wait_exponential_jitter, retry_if_exception
 from pydantic import BaseModel
 from app.core.config import get_settings
 
@@ -28,15 +29,46 @@ Never add regulations, legal references, thresholds or numbers that are not in t
 Put inferences under assumptions. Put what is needed but absent under missing_evidence.
 Missing evidence is not non-compliance. Do not declare compliance pass or fail."""
 
+def _is_transient(exc):
+    if isinstance(exc, errors.APIError):
+        return exc.code in (429, 500, 502, 503, 504)
+    return isinstance(exc, (TimeoutError, ConnectionError))
+
+
+@retry(
+    retry=retry_if_exception(_is_transient),
+    wait=wait_exponential_jitter(initial=3, max=45),
+    stop=stop_after_attempt(6),
+    reraise=True,
+)
+def _generate_with_retry(client, model, prompt, config):
+    return client.models.generate_content(
+        model=model,
+        contents=prompt,
+        config=config,
+    )
+
+
 def generate(system, prompt, schema):
     s = get_settings()
     key = s.gemini_api_key.get_secret_value()
     if not key:
         raise ValueError("GEMINI_API_KEY is not set")
-    with genai.Client(api_key=key, http_options=types.HttpOptions(timeout=60_000)) as client:
-        reply = client.models.generate_content(model=s.gemini_model, contents=prompt,
-            config=types.GenerateContentConfig(system_instruction=system,
-                response_mime_type="application/json", response_schema=schema))
+
+    config = types.GenerateContentConfig(
+        system_instruction=system,
+        response_mime_type="application/json",
+        response_schema=schema,
+    )
+
+    with genai.Client(
+        api_key=key,
+        http_options=types.HttpOptions(timeout=60_000),
+    ) as client:
+        reply = _generate_with_retry(
+            client, s.gemini_model, prompt, config
+        )
+
     return schema.model_validate_json(reply.text or "")
 
 def rewrite(question):

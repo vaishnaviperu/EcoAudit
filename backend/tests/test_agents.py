@@ -134,3 +134,64 @@ def test_audit_list_endpoint(client):
 
     assert response.status_code == 200
     assert any(item["id"] == url.rsplit("/", 1)[-1] for item in response.json())
+
+
+def test_common_facility_requirement_applicability_is_downgraded():
+    req = g.Requirement(
+        text="The operator of common facility or occupier of a captive facility shall maintain Form 3 records.",
+        source=1,
+        responsible_party="operator",
+        obligation_type="facility_duty",
+        applicability="confirmed",
+    )
+    applicability, trigger = g.conservative_applicability(
+        req, "Assess the fictional Greenfield Components facility."
+    )
+    assert applicability == "unknown"
+    assert "common or captive" in trigger
+
+
+def test_authorisation_condition_requires_context():
+    req = g.Requirement(
+        text="The person authorised shall implement Emergency Response Procedure for which this authorisation is being granted.",
+        source=1,
+        responsible_party="authorised_user",
+        obligation_type="facility_duty",
+        applicability="confirmed",
+    )
+    applicability, trigger = g.conservative_applicability(
+        req, "Assess the facility's hazardous waste management."
+    )
+    assert applicability == "unknown"
+    assert "authorisation" in trigger.lower()
+
+
+def test_explicit_authorisation_context_preserves_applicability():
+    req = g.Requirement(
+        text="The person authorised shall implement Emergency Response Procedure for which this authorisation is being granted.",
+        source=1,
+        responsible_party="authorised_user",
+        obligation_type="facility_duty",
+        applicability="confirmed",
+    )
+    applicability, _ = g.conservative_applicability(
+        req,
+        "Assess the applicable authorisation condition for this facility."
+    )
+    assert applicability == "confirmed"
+
+
+def test_conditional_requirement_is_not_promoted():
+    req = g.Requirement(
+        text="Where an accident occurs, the occupier shall report it.",
+        source=1,
+        responsible_party="occupier",
+        obligation_type="conditional_duty",
+        applicability="conditional",
+        trigger_condition="Where an accident occurs",
+    )
+    applicability, trigger = g.conservative_applicability(
+        req, "Assess hazardous waste management."
+    )
+    assert applicability == "conditional"
+    assert trigger == "Where an accident occurs"

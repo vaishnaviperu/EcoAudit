@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 from app.api.routes import router
 from app.api.documents import router as documents
 from app.api.rag import router as rag
+from app.api.audits import router as audits
 from app.core.config import get_settings
 
 settings = get_settings()
@@ -17,6 +18,7 @@ app.add_middleware(CORSMiddleware,
 app.include_router(router)
 app.include_router(documents, prefix="/api/v1")
 app.include_router(rag, prefix="/api/v1")
+app.include_router(audits, prefix="/api/v1")
 
 @app.exception_handler(Exception)
 async def unhandled(request: Request, exc: Exception):

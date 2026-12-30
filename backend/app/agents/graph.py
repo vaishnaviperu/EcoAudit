@@ -81,6 +81,51 @@ def orchestrator(state):
     plan = ask("Split the audit objective into 1-4 short search topics.", {"objective": state["objective"]}, Plan)
     return {"topics": plan.topics[:4] or [state["objective"]]}
 
+def conservative_applicability(requirement, objective):
+    """
+    Downgrade requirements whose specific facility or authorisation
+    conditions are not established by the audit objective.
+    """
+    text = requirement.text.lower()
+    objective = objective.lower()
+
+    applicability = requirement.applicability
+    trigger = requirement.trigger_condition
+
+    if "common facility" in text or "captive facility" in text:
+        established = (
+            "common facility" in objective
+            or "captive facility" in objective
+        )
+        if not established:
+            applicability = "unknown"
+            trigger = (
+                "Verify whether the organisation operates a common "
+                "or captive treatment, storage and disposal facility."
+            )
+
+    authorisation_specific = (
+        "person authorised" in text
+        or "authorisation is being granted" in text
+        or "authorization is being granted" in text
+    )
+    if authorisation_specific:
+        established = (
+            "applicable authorisation condition" in objective
+            or "applicable authorization condition" in objective
+            or "authorisation condition applies" in objective
+            or "authorization condition applies" in objective
+        )
+        if not established:
+            applicability = "unknown"
+            trigger = (
+                "Verify whether the facility holds an authorisation "
+                "containing this specific condition."
+            )
+
+    return applicability, trigger
+
+
 def researcher(state):
     """Extract facility-relevant duties; do not turn forms or regulator functions into facility duties."""
     found = {}
@@ -152,13 +197,16 @@ def researcher(state):
 
     requirements = []
     for i, r in enumerate(valid, 1):
+        applicability, trigger = conservative_applicability(
+            r, state["objective"]
+        )
         requirements.append({
             "id": f"R{i}",
             "text": r.text,
             "responsible_party": r.responsible_party,
             "obligation_type": r.obligation_type,
-            "applicability": r.applicability,
-            "trigger_condition": r.trigger_condition,
+            "applicability": applicability,
+            "trigger_condition": trigger,
             "citation": cite(hits[r.source - 1]),
         })
     return {"requirements": requirements}
@@ -296,13 +344,36 @@ def recommender(state):
     for risk in state["risks"]:
         f = findings[risk["requirement_id"]]
         if risk["level"] == "undetermined":
+            missing = list(dict.fromkeys(
+                str(item).strip()
+                for item in f.get("missing", [])
+                if str(item).strip()
+            ))
+
+            if f.get("applicability") in ("unknown", "conditional"):
+                detail = (
+                    "First verify applicability or the triggering condition: "
+                    + "; ".join(missing[:4])
+                )
+            elif missing:
+                detail = "Collect and verify evidence for: " + "; ".join(missing[:5])
+            else:
+                detail = (
+                    "Identify and obtain the organisational evidence needed "
+                    "to assess this requirement."
+                )
+
             actions.append({
                 "requirement_id": f["requirement_id"],
-                "action": "Collect and verify the missing organisational evidence before assigning a risk rating.",
+                "action": detail,
                 "priority": "medium",
                 "role": "EHS",
                 "timeline_days": 14,
-                "rationale": "The available evidence is insufficient to determine the risk.",
+                "rationale": (
+                    "The available evidence is insufficient to determine "
+                    "the risk. This action requests verification, not a "
+                    "declaration of non-compliance."
+                ),
                 "type": "evidence_collection",
             })
             continue
