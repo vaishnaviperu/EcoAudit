@@ -1,33 +1,32 @@
-# EcoAudit AI: Phase 1 (foundation)
+# EcoAudit AI (Phases 1 and 2)
 
-## Run with Docker
-    cp .env.example .env      # set GEMINI_API_KEY and POSTGRES_PASSWORD (letters/digits)
+## Architecture
+React/TypeScript (nginx) → FastAPI → PostgreSQL (document records), Qdrant (chunks), disk (files), Gemini.
+
+## RAG pipeline
+Parse (PDF tables, repeated header/footer removal) → section or semantic chunking → Gemini embeddings → Qdrant.
+Query: rewrite → dense + BM25 → Reciprocal Rank Fusion → optional BGE rerank → Gemini answer.
+Citations are built from stored metadata; facts citing unknown passages are dropped.
+
+## Run
+    cp .env.example .env      # set GEMINI_API_KEY and POSTGRES_PASSWORD
     docker compose up --build
-App: http://localhost:3000  API docs: http://localhost:8000/docs
+UI http://localhost:3001, API docs http://localhost:8001/docs, PostgreSQL on host port 5433.
 
-## Run locally (Python 3.12, Node 22)
-In .env, make the password in DATABASE_URL match POSTGRES_PASSWORD.
-
-    docker compose up -d postgres qdrant
-    cd backend && python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-    pip install -r requirements.txt
-    uvicorn app.main:app --reload
-    # second terminal
-    cd frontend && npm ci && npm run dev      # http://localhost:5173
-
-## Test
-    cd backend && python -m pytest
-    cd frontend && npm run build
+## Environment variables
+See .env.example. CHUNK_STRATEGY (structure|semantic), QUERY_REWRITE, RERANK_ENABLED, CHUNK_SIZE, CHUNK_OVERLAP.
 
 ## API (/api/v1)
-GET /health, GET /health/ready, GET /system/info, POST /system/gemini-check
+- GET /health, /health/ready, /system/info; POST /system/gemini-check
+- POST /documents/upload; GET /documents, /documents/{id}; DELETE /documents/{id}
+- GET /rag/search?q=&top_k=&category=&jurisdiction=&version=
+- POST /rag/query: {question, top_k?, document_id?, category?, jurisdiction?, version?}
+  returns status, facts, assumptions, missing_evidence, citations
 
-## Layout
-- backend/app: main.py, api/routes.py, core/config.py, db/session.py, services/{gemini,qdrant}.py
-- frontend/src: App.tsx (sidebar and status dashboard), main.tsx
+## Test
+    cd backend && pip install -r requirements.txt && python -m pytest
+    python -m eval.run_eval          # add --live to use real Gemini (and reranker if enabled)
+    cd ../frontend && npm ci && npm run build
 
-## Development log
-Done: Phase 1. Tested: 6 pytest tests pass (service checks are mocked), frontend type-check and build pass.
-Not tested: Docker Compose, live PostgreSQL, Qdrant and Gemini.
-Known limits: no authentication yet (gemini-check is open and uses quota; ports are bound to localhost). No tables or migrations yet.
-Next: Phase 2, ingestion, chunking, embeddings, hybrid retrieval, reranking, citations.
+## Known limitations
+See PHASE2_COMPLETION_REPORT.md.

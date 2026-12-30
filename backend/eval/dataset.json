@@ -1,0 +1,17 @@
+{"documents": {
+"water": "Effluent discharge pH is measured daily and recorded in the outlet register.",
+"meter": "Water consumption is read from borewell meters every month.",
+"waste": "Hazardous waste drums are stored on a bunded floor before authorised pickup.",
+"manifest": "Each hazardous waste consignment leaving the site carries a signed manifest.",
+"air": "Stack emissions from the boiler are sampled quarterly for particulate matter.",
+"energy": "Electricity use is audited yearly to find savings.",
+"noise": "Boundary noise levels are checked at night near the compressor room.",
+"training": "New staff receive spill response training in their first week."},
+"queries": [
+{"q": "How often is effluent pH measured?", "relevant": ["water"]},
+{"q": "Where is hazardous waste kept and how is it tracked?", "relevant": ["waste", "manifest"]},
+{"q": "boiler particulate sampling frequency", "relevant": ["air"]},
+{"q": "How much water do we use?", "relevant": ["meter"]},
+{"q": "power consumption review", "relevant": ["energy"]},
+{"q": "loudness monitoring after dark", "relevant": ["noise"]},
+{"q": "chemical leak preparedness for employees", "relevant": ["training"]}]}

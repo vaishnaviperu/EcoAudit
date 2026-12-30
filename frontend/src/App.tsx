@@ -1,9 +1,12 @@
+import Documents from "./Documents";
+import Ask from "./Ask";
+import Audits from "./Audits";
 import { useCallback, useEffect, useState } from "react";
 
 type Ready = { checks: Record<string, string> };
 type Info = { version: string; gemini_model: string; gemini_configured: boolean };
 
-const upcoming = [["Knowledge base", 2], ["Audits", 4], ["Findings", 4], ["Risks", 4],
+const upcoming = [["Audits", 3], ["Findings", 4], ["Risks", 4],
   ["Corrective actions", 4], ["Reports", 4], ["Settings", 4]] as const;
 
 export default function App() {
@@ -62,7 +65,7 @@ export default function App() {
       </aside>
       <main className="flex-1 p-6 md:p-10">
         <h1 className="text-3xl font-semibold">System status</h1>
-        <p className="mt-1 text-slate-600">Audit data appears here once documents and audits exist.</p>
+        <p className="mt-1 text-slate-600">Service health and your document library.</p>
         {error && <p role="alert" className="mt-4 text-red-700">{error}</p>}
         <table className="mt-6 w-full max-w-xl border-t border-line">
           <tbody>
@@ -82,6 +85,9 @@ export default function App() {
         </div>
         <p role="status" className="mt-3">{gemini}</p>
         {info && <p className="mt-6 text-sm text-slate-500">Version {info.version}, model {info.gemini_model}</p>}
+        <Audits />
+        <Ask />
+        <Documents />
       </main>
     </div>
   );
