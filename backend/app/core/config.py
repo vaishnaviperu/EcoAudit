@@ -12,6 +12,16 @@ class Settings(BaseSettings):
     qdrant_url: str = "http://localhost:6333"
     gemini_api_key: SecretStr = SecretStr("")
     gemini_model: str = "gemini-3.8-flash"
+    embedding_model: str = "gemini-embedding-001"
+    embedding_dim: int = 768
+    embedding_batch: int = 50
+    collection: str = "ecoaudit_chunks"
+    upload_dir: str = "data/uploads"
+    max_upload_mb: int = 20
+    chunk_size: int = 1500
+    chunk_overlap: int = 200
+    rerank_enabled: bool = True
+    reranker_model: str = "BAAI/bge-reranker-base"
     cors_origins: str = "http://localhost:5173"
     timeout_seconds: int = 15
 

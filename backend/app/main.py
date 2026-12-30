@@ -3,6 +3,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.api.routes import router
+from app.api.documents import router as documents
 from app.core.config import get_settings
 
 settings = get_settings()
@@ -11,8 +12,9 @@ logging.basicConfig(level=settings.log_level,
 app = FastAPI(title=settings.app_name, version=settings.app_version)
 app.add_middleware(CORSMiddleware,
                    allow_origins=[o.strip() for o in settings.cors_origins.split(",")],
-                   allow_methods=["GET", "POST"], allow_headers=["*"])
+                   allow_methods=["GET", "POST", "DELETE"], allow_headers=["*"])
 app.include_router(router)
+app.include_router(documents, prefix="/api/v1")
 
 @app.exception_handler(Exception)
 async def unhandled(request: Request, exc: Exception):
