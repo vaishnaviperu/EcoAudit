@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 from app.agents.graph import build
+from app.compliance.records import save
 from app.core.config import get_settings
 from app.db import session
 from app.db.models import AuditRun
@@ -38,6 +39,7 @@ def run(audit_id, mode="start", decision=None):
                 graph.invoke(payload, config)
                 snapshot = graph.get_state(config)
             audit.result = dict(snapshot.values)
+            save(db, audit)
             if snapshot.next:
                 audit.status = "awaiting_approval"
             else:

@@ -1,11 +1,13 @@
 """Six-agent audit workflow. Citations are attached by code from retrieval results."""
 import json, operator
+from difflib import SequenceMatcher
 from datetime import datetime, timezone
 from typing import Annotated, Literal, TypedDict
 from google.genai import errors
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import RetryPolicy, Send, interrupt
 from pydantic import BaseModel, Field, ValidationError
+from app.compliance.scoring import score_risk
 from app.db import session
 from app.db.models import AgentExecution
 from app.rag import answer, store
@@ -40,12 +42,17 @@ class Requirement(BaseModel):
     ] = "unclear"
     applicability: Literal["confirmed", "conditional", "unknown"] = "unknown"
     trigger_condition: str = ""
+    domain: Literal["waste", "water", "air", "energy", "reporting", "other"] = "other"
 class Requirements(BaseModel):
     requirements: list[Requirement]
 class Mapping(BaseModel):
     relevant: list[int]
     summary: str
     missing: list[str]
+class ApplicabilityAssessment(BaseModel):
+    status: Literal["confirmed", "not_applicable", "unknown"]
+    explanation: str
+    sources: list[int]
 class Verdict(BaseModel):
     status: Literal["supported", "potential_gap", "non_compliance_indicator",
                     "insufficient_evidence", "not_applicable"]
@@ -55,6 +62,7 @@ class Risk(BaseModel):
     severity: int = Field(ge=1, le=5)
     environmental_impact: int = Field(ge=1, le=5)
     urgency: int = Field(ge=1, le=5)
+    likelihood: int = Field(ge=1, le=5)
     rationale: str
     uncertainties: list[str]
 class Action(BaseModel):
@@ -74,7 +82,7 @@ def passages(hits):
     return [{"id": i, "text": h["text"]} for i, h in enumerate(hits, 1)]
 
 def cite(hit):
-    keys = ("document_id", "document_name", "page", "section", "jurisdiction", "version", "text")
+    keys = ("document_id", "document_name", "page", "section", "jurisdiction", "version", "effective_date", "text")
     return {k: hit.get(k) for k in keys}
 
 def orchestrator(state):
@@ -83,8 +91,8 @@ def orchestrator(state):
 
 def conservative_applicability(requirement, objective):
     """
-    Downgrade requirements whose specific facility or authorisation
-    conditions are not established by the audit objective.
+    Downgrade requirements when facility-specific applicability
+    conditions have not been established.
     """
     text = requirement.text.lower()
     objective = objective.lower()
@@ -92,12 +100,11 @@ def conservative_applicability(requirement, objective):
     applicability = requirement.applicability
     trigger = requirement.trigger_condition
 
+    def has_context(*terms):
+        return any(term in objective for term in terms)
+
     if "common facility" in text or "captive facility" in text:
-        established = (
-            "common facility" in objective
-            or "captive facility" in objective
-        )
-        if not established:
+        if not has_context("common facility", "captive facility"):
             applicability = "unknown"
             trigger = (
                 "Verify whether the organisation operates a common "
@@ -109,57 +116,147 @@ def conservative_applicability(requirement, objective):
         or "authorisation is being granted" in text
         or "authorization is being granted" in text
     )
-    if authorisation_specific:
-        established = (
-            "applicable authorisation condition" in objective
-            or "applicable authorization condition" in objective
-            or "authorisation condition applies" in objective
-            or "authorization condition applies" in objective
+
+    if authorisation_specific and not has_context(
+        "applicable authorisation condition",
+        "applicable authorization condition",
+        "authorisation condition applies",
+        "authorization condition applies",
+    ):
+        applicability = "unknown"
+        trigger = (
+            "Verify whether the facility holds an authorisation "
+            "containing this specific condition."
         )
-        if not established:
+
+    if "bulk waste generator" in text:
+        if not has_context(
+            "confirmed bulk waste generator",
+            "classified as a bulk waste generator",
+            "bulk waste generator classification confirmed",
+        ):
             applicability = "unknown"
             trigger = (
-                "Verify whether the facility holds an authorisation "
-                "containing this specific condition."
+                "Verify whether the facility meets the applicable "
+                "bulk waste generator classification criteria."
+            )
+
+    elif "waste generator" in text:
+        if not has_context(
+            "confirmed waste generator",
+            "facility generates solid waste",
+            "generates solid waste",
+            "solid waste generation confirmed",
+        ):
+            applicability = "unknown"
+            trigger = (
+                "Verify whether the facility generates solid waste "
+                "and is covered as a waste generator."
+            )
+
+    if (
+        "construction and demolition waste" in text
+        or "construction waste" in text
+    ) and not has_context(
+        "construction and demolition waste generated",
+        "c&d waste generated",
+        "construction waste generation confirmed",
+    ):
+        applicability = "unknown"
+        trigger = (
+            "Verify whether construction and demolition waste "
+            "is generated by the facility."
+        )
+
+    if (
+        "horticulture waste" in text or "garden waste" in text
+    ) and not has_context(
+        "horticulture waste generated",
+        "garden waste generated",
+        "horticulture waste generation confirmed",
+    ):
+        applicability = "unknown"
+        trigger = (
+            "Verify whether horticulture or garden waste "
+            "is generated by the facility."
+        )
+
+    if "biomedical waste" in text and "occupier" in text:
+        if not has_context(
+            "biomedical waste occupier confirmed",
+            "identified as an occupier",
+            "biomedical waste rules apply",
+        ):
+            applicability = "unknown"
+            trigger = (
+                "Verify whether the facility is an occupier "
+                "under the Biomedical Waste Management Rules."
             )
 
     return applicability, trigger
 
 
 def researcher(state):
-    """Extract facility-relevant duties; do not turn forms or regulator functions into facility duties."""
+    """Retrieve broader regulatory coverage and extract source-grounded duties."""
     found = {}
-    for topic in state["topics"]:
-        for h in store.search(
-            topic, 5, owner_id=state["owner_id"], category="regulation",
-            jurisdiction=state["jurisdiction"],
-        ):
-            found[(h["document_id"], h["page"], h["text"])] = h
 
-    hits = list(found.values())[:16]
+    objective = state["objective"]
+    topics = state.get("topics", [])
+    combined = (objective + " " + " ".join(topics)).lower()
+
+    expansions = []
+
+    if any(term in combined for term in (
+        "waste", "segregation", "garbage"
+    )):
+        expansions = [
+            "solid waste generators duties source segregation wet dry sanitary special care waste",
+            "household and bulk waste generator responsibilities authorised collection",
+            "bulk waste generators biodegradable waste processing composting",
+            "solid waste storage handling segregation and handover obligations",
+            "waste management records and reporting obligations"
+        ]
+
+    queries = list(dict.fromkeys([objective, *topics]))
+
+    for query in queries:
+        hits = store.search(
+            query,
+            12,
+            expansions=expansions,
+            owner_id=state["owner_id"],
+            category="regulation",
+            jurisdiction=state["jurisdiction"],
+        )
+
+        for hit in hits:
+            key = (
+                hit.get("document_id"),
+                hit.get("page"),
+                hit.get("text", "")
+            )
+            found[key] = hit
+
+    hits = list(found.values())[:32]
+
     if not hits:
         return {"requirements": []}
 
     result = ask(
-        "Extract at most 8 distinct, source-grounded environmental obligations relevant to the "
-        "facility and the audit objective. Do NOT treat every sentence in an application form, "
-        "schedule, checklist, or reporting template as a standalone legal duty. A form field such "
-        "as 'provide details' is an application_disclosure unless the cited passage separately "
-        "establishes an operative duty. Distinguish duties imposed on the facility/occupier/operator/"
-        "transporter from duties imposed on CPCB, SPCB, or another regulator; regulator_duty must "
-        "not be presented as a facility duty. Use facility_duty only where the passage clearly "
-        "imposes an operative obligation on the facility or its responsible party. Use "
-        "conditional_duty when the passage says 'if', 'where applicable', 'in case of renewal', "
-        "or otherwise depends on a triggering condition. Set applicability='confirmed' only when "
-        "the objective and supplied context establish that the duty applies; otherwise use "
-        "'conditional' or 'unknown' and state the trigger. Do not invent thresholds, actors, "
-        "conditions, or legal interpretations. Each requirement must be supported by its selected "
-        "passage, not merely related to its topic. Prefer clear operative provisions (e.g. shall, "
-        "must, is required to) over application-form prompts. Exclude regulator_duty, guidance, "
-        "application_disclosure, unclear, duplicate, and irrelevant items from the final list. "
-        "If no qualifying facility obligation is supported, return an empty list.",
+        "Extract up to 12 distinct source-grounded environmental obligations "
+        "relevant to the facility and audit objective. Examine all passages. "
+        "Prioritise broadly applicable facility, occupier and waste-generator "
+        "duties over narrowly conditional duties. Preserve conditional triggers "
+        "and never assume that a trigger applies. Merge duplicate or substantially "
+        "overlapping descriptions of the same legal obligation. Do not merge "
+        "genuinely separate operational, reporting or recordkeeping duties. "
+        "Exclude regulator duties, guidance, application disclosures and irrelevant "
+        "items. Every requirement must be directly supported by its selected "
+        "passage. Never invent thresholds, actors or conditions. Mark applicability "
+        "confirmed only when established by the supplied context; otherwise use "
+        "conditional or unknown. Return an empty list if no qualifying duty exists.",
         {
-            "objective": state["objective"],
+            "objective": objective,
             "jurisdiction": state["jurisdiction"],
             "passages": passages(hits),
         },
@@ -167,41 +264,72 @@ def researcher(state):
     )
 
     valid = []
-    seen = set()
+
+    def normalise(text):
+        return " ".join(
+            "".join(ch.lower() if ch.isalnum() else " " for ch in text).split()
+        )
+
+    def same_legal_scope(a, b):
+        if a.responsible_party != b.responsible_party:
+            return False
+
+        if a.domain != b.domain:
+            return False
+
+        if a.applicability != b.applicability:
+            return False
+
+        if normalise(a.trigger_condition) != normalise(b.trigger_condition):
+            return False
+
+        left = normalise(a.text)
+        right = normalise(b.text)
+
+        return SequenceMatcher(None, left, right).ratio() >= 0.90
+
     for r in result.requirements:
         if not (1 <= r.source <= len(hits)):
             continue
-        # Older/mock model responses may omit the classification fields. In that case
-        # retain the source-grounded candidate for downstream review; reject only
-        # classifications that explicitly identify a non-facility obligation.
+
         if r.responsible_party in {"regulator", "other"}:
             continue
-        if r.obligation_type in {"application_disclosure", "regulator_duty", "guidance"}:
+
+        if r.obligation_type in {
+            "application_disclosure", "regulator_duty", "guidance"
+        }:
             continue
-        # Do not reintroduce obvious regulator-only duties when the model leaves
-        # the actor unclear or mislabels it.
+
         source_text = hits[r.source - 1]["text"].lower()
+
         regulator_only = (
             "central pollution control board" in source_text
-            and any(term in source_text for term in ("shall verify", "shall inspect", "periodic audit"))
+            and any(term in source_text for term in (
+                "shall verify", "shall inspect", "periodic audit"
+            ))
         )
+
         if regulator_only:
             continue
-        normalized = " ".join(r.text.lower().split())
-        if normalized in seen:
+
+        if any(same_legal_scope(r, existing) for existing in valid):
             continue
-        seen.add(normalized)
+
         valid.append(r)
-        if len(valid) == 8:
+
+        if len(valid) == 12:
             break
 
     requirements = []
+
     for i, r in enumerate(valid, 1):
         applicability, trigger = conservative_applicability(
-            r, state["objective"]
+            r, objective
         )
+
         requirements.append({
             "id": f"R{i}",
+            "domain": r.domain,
             "text": r.text,
             "responsible_party": r.responsible_party,
             "obligation_type": r.obligation_type,
@@ -209,7 +337,9 @@ def researcher(state):
             "trigger_condition": trigger,
             "citation": cite(hits[r.source - 1]),
         })
+
     return {"requirements": requirements}
+
 
 def evidence_analyst(state):
     req = state["requirement"]
@@ -235,28 +365,128 @@ def evidence_analyst(state):
                     summary=m.summary, missing=m.missing)
     return {"evidence": [item]}
 
+
+def applicability_assessor(state):
+    """Verify conditional applicability using organisational evidence."""
+    evidence_by_id = {
+        item["requirement_id"]: item
+        for item in state.get("evidence", [])
+    }
+    updated = []
+
+    for original in state["requirements"]:
+        req = dict(original)
+        evidence = evidence_by_id.get(req["id"], {})
+        passages_found = evidence.get("passages", [])
+
+        if req.get("applicability") == "confirmed":
+            req["applicability_status"] = "confirmed"
+            req["applicability_explanation"] = (
+                "The requirement was classified as applicable during regulatory research."
+            )
+            req["applicability_citations"] = []
+            updated.append(req)
+            continue
+
+        if not passages_found:
+            req["applicability_status"] = "unknown"
+            req["applicability_explanation"] = (
+                "No organisational evidence establishes whether the responsible party "
+                "and triggering conditions apply."
+            )
+            req["applicability_citations"] = []
+            updated.append(req)
+            continue
+
+        assessment = ask(
+            "Assess ONLY whether this regulatory requirement applies to the facility. "
+            "Check both the responsible party and every triggering condition. "
+            "Use confirmed only when supplied organisational evidence directly establishes "
+            "the responsible party and trigger. Use not_applicable only when verified "
+            "evidence establishes that a required trigger is false. Otherwise use unknown. "
+            "A record of an activity does not by itself establish the legal identity or "
+            "responsibility of the party. Do not infer legal roles. Cite only evidence "
+            "passages that directly establish your conclusion. Never treat missing evidence "
+            "as proof that a trigger is false.",
+            {
+                "requirement": req["text"],
+                "responsible_party": req.get("responsible_party"),
+                "trigger_condition": req.get("trigger_condition"),
+                "initial_applicability": req.get("applicability"),
+                "evidence": passages(passages_found),
+            },
+            ApplicabilityAssessment,
+        )
+
+        valid_sources = [
+            passages_found[n - 1]
+            for n in assessment.sources
+            if 1 <= n <= len(passages_found)
+        ]
+
+        status = assessment.status
+        if status in ("confirmed", "not_applicable") and not valid_sources:
+            status = "unknown"
+
+        req["applicability_status"] = status
+        req["applicability_explanation"] = assessment.explanation
+        req["applicability_citations"] = [
+            cite(hit) for hit in valid_sources
+        ]
+        updated.append(req)
+
+    return {"requirements": updated}
+
+
 def auditor(state):
     by_id = {e["requirement_id"]: e for e in state.get("evidence", [])}
     findings = []
+
     for req in state["requirements"]:
-        e = by_id[req["id"]]
+        e = by_id.get(req["id"], {"passages": [], "missing": [
+            "No organisational evidence was supplied."
+        ]})
         status, explanation, used = "insufficient_evidence", "No usable evidence was found.", []
 
-        # Never assess a conditional/unknown duty as though applicability were established.
-        if req.get("applicability") != "confirmed":
-            explanation = (
-                "Applicability has not been established from the supplied audit context. "
-                f"Trigger/condition to verify: {req.get('trigger_condition') or 'not specified'}."
+        applicability = req.get(
+            "applicability_status", req.get("applicability", "unknown")
+        )
+        applicability_citations = req.get("applicability_citations", [])
+
+        if applicability == "not_applicable":
+            findings.append({
+                "requirement_id": req["id"],
+                "requirement": req["text"],
+                "status": "not_applicable",
+                "explanation": req.get(
+                    "applicability_explanation",
+                    "Verified evidence establishes that the triggering condition does not apply."
+                ),
+                "missing": [],
+                "applicability": "not_applicable",
+                "responsible_party": req.get("responsible_party", "unclear"),
+                "citations": [req["citation"], *applicability_citations],
+            })
+            continue
+
+        if applicability != "confirmed":
+            explanation = req.get(
+                "applicability_explanation",
+                "Applicability has not been established from the supplied audit context."
             )
+            missing = list(e.get("missing", []))
+            if req.get("trigger_condition"):
+                missing.append(req["trigger_condition"])
+
             findings.append({
                 "requirement_id": req["id"],
                 "requirement": req["text"],
                 "status": "insufficient_evidence",
                 "explanation": explanation,
-                "missing": [req.get("trigger_condition") or "Evidence establishing applicability"],
-                "applicability": req.get("applicability", "unknown"),
+                "missing": list(dict.fromkeys(missing)),
+                "applicability": applicability,
                 "responsible_party": req.get("responsible_party", "unclear"),
-                "citations": [req["citation"]],
+                "citations": [req["citation"], *applicability_citations],
             })
             continue
 
@@ -275,26 +505,34 @@ def auditor(state):
                 {
                     "requirement": req["text"],
                     "responsible_party": req.get("responsible_party"),
-                    "applicability": req.get("applicability"),
+                    "applicability": applicability,
                     "passages": passages(e["passages"]),
                 },
                 Verdict,
             )
-            used = [e["passages"][n - 1] for n in v.sources if 1 <= n <= len(e["passages"])]
+            used = [
+                e["passages"][n - 1]
+                for n in v.sources
+                if 1 <= n <= len(e["passages"])
+            ]
             if used:
                 status, explanation = v.status, v.explanation
             else:
                 explanation = "The assessment cited no valid passage."
+
         findings.append({
             "requirement_id": req["id"],
             "requirement": req["text"],
             "status": status,
             "explanation": explanation,
             "missing": e["missing"],
-            "applicability": req.get("applicability", "unknown"),
+            "applicability": applicability,
             "responsible_party": req.get("responsible_party", "unclear"),
-            "citations": [req["citation"], *used],
+            "citations": [
+                req["citation"], *applicability_citations, *used
+            ],
         })
+
     return {"findings": findings}
 
 def risk_assessor(state):
@@ -310,6 +548,7 @@ def risk_assessor(state):
                 "severity": None,
                 "environmental_impact": None,
                 "urgency": None,
+                "likelihood": None,
                 "rationale": (
                     "Risk cannot be reliably rated because the available evidence is insufficient. "
                     "Obtain the missing evidence before assigning a risk level."
@@ -323,12 +562,11 @@ def risk_assessor(state):
             "Assess the potential risk based only on the supplied evidence. "
             "Do not treat missing evidence as proof that harm or a violation occurred. "
             "State uncertainties explicitly. Rate severity, environmental impact and urgency "
-            "from 1 to 5 only where the available facts support a meaningful estimate.",
+            "(and likelihood that the impact occurs) from 1 to 5 only where the available facts support a meaningful estimate.",
             {k: f[k] for k in ("requirement", "status", "explanation", "missing")},
             Risk,
         )
-        score = round((r.severity + r.environmental_impact + r.urgency) / 3, 1)
-        level = "high" if score >= 3.7 else "medium" if score >= 2.4 else "low"
+        score, level = score_risk(r.severity, r.likelihood, r.environmental_impact, r.urgency)
         risks.append({
             "requirement_id": f["requirement_id"],
             "score": score,
@@ -422,7 +660,7 @@ def build(checkpointer, retry_wait=5.0):
     g = StateGraph(State)
     retry = RetryPolicy(max_attempts=3, initial_interval=retry_wait, retry_on=transient)
     for name, fn in (("orchestrator", orchestrator), ("researcher", researcher),
-                     ("evidence_analyst", evidence_analyst), ("auditor", auditor),
+                     ("evidence_analyst", evidence_analyst), ("applicability_assessor", applicability_assessor), ("auditor", auditor),
                      ("risk_assessor", risk_assessor), ("recommender", recommender)):
         g.add_node(name, tracked(name, fn), retry_policy=retry)
     g.add_node("approval", approval)
@@ -431,7 +669,8 @@ def build(checkpointer, retry_wait=5.0):
     g.add_conditional_edges("researcher", lambda s: [
         Send("evidence_analyst", {"audit_id": s["audit_id"], "owner_id": s["owner_id"], "requirement": r})
         for r in s["requirements"]] or "approval", ["evidence_analyst", "approval"])
-    g.add_edge("evidence_analyst", "auditor")
+    g.add_edge("evidence_analyst", "applicability_assessor")
+    g.add_edge("applicability_assessor", "auditor")
     g.add_conditional_edges("auditor", lambda s: "risk_assessor" if any(
         f["status"] not in ("supported", "not_applicable") for f in s["findings"]) else "approval",
         ["risk_assessor", "approval"])

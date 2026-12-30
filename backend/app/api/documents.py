@@ -1,4 +1,5 @@
 import hashlib, logging, uuid
+from datetime import date
 from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 from sqlalchemy import select
@@ -18,7 +19,7 @@ def path_for(doc):
 
 def out(d):
     return {k: getattr(d, k) for k in ("id", "filename", "category", "jurisdiction",
-                                       "version", "status", "chunks", "error", "created_at")}
+                                       "version", "effective_date", "status", "chunks", "error", "created_at")}
 
 def find(db, doc_id):
     doc = db.get(Document, doc_id)
@@ -39,7 +40,7 @@ def process(doc_id):
                 raise ValueError("No extractable text (scanned files need OCR)")
             store.index({"document_id": doc.id, "document_name": doc.filename, "owner_id": doc.owner_id,
                          "category": doc.category, "jurisdiction": doc.jurisdiction,
-                         "version": doc.version}, chunks)
+                         "version": doc.version, "effective_date": doc.effective_date}, chunks)
             doc.status, doc.chunks = "completed", len(chunks)
         except Exception as exc:
             log.exception("Processing failed for %s", doc_id)
@@ -50,7 +51,8 @@ def process(doc_id):
 @router.post("/documents/upload", status_code=202)
 def upload(tasks: BackgroundTasks, file: UploadFile = File(...),
            category: str = Form("evidence", max_length=30), jurisdiction: str = Form("", max_length=100),
-           version: str = Form("", max_length=50), db: Session = Depends(session.get_db)):
+           version: str = Form("", max_length=50),
+           effective_date: date | None = Form(None), db: Session = Depends(session.get_db)):
     name = Path(file.filename or "").name[-255:]
     if Path(name).suffix.lower() not in TYPES:
         raise HTTPException(415, "Upload a PDF, DOCX, CSV or Markdown file")
@@ -65,7 +67,8 @@ def upload(tasks: BackgroundTasks, file: UploadFile = File(...),
     if old:
         delete(old.id, db)
     doc = Document(id=str(uuid.uuid4()), owner_id=OWNER, filename=name, sha256=digest,
-                   category=category, jurisdiction=jurisdiction, version=version)
+                   category=category, jurisdiction=jurisdiction, version=version,
+                   effective_date=effective_date.isoformat() if effective_date else "")
     path_for(doc).parent.mkdir(parents=True, exist_ok=True)
     path_for(doc).write_bytes(data)
     db.add(doc)

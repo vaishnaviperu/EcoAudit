@@ -1,13 +1,13 @@
 import Documents from "./Documents";
 import Ask from "./Ask";
 import Audits from "./Audits";
+import Compliance from "./Compliance";
 import { useCallback, useEffect, useState } from "react";
 
 type Ready = { checks: Record<string, string> };
 type Info = { version: string; gemini_model: string; gemini_configured: boolean };
 
-const upcoming = [["Audits", 3], ["Findings", 4], ["Risks", 4],
-  ["Corrective actions", 4], ["Reports", 4], ["Settings", 4]] as const;
+const upcoming = [["Corrective actions", 4], ["Reports", 4], ["Settings", 4]] as const;
 
 export default function App() {
   const [info, setInfo] = useState<Info>();
@@ -15,6 +15,15 @@ export default function App() {
   const [error, setError] = useState("");
   const [gemini, setGemini] = useState("");
   const [busy, setBusy] = useState(false);
+
+  const [page, setPage] = useState(location.hash);
+  useEffect(() => {
+    const change = () => setPage(location.hash);
+    addEventListener("hashchange", change);
+    return () => removeEventListener("hashchange", change);
+  }, []);
+  const onCompliance = page === "#compliance";
+  const link = (active: boolean) => "block rounded px-3 py-2 " + (active ? "bg-forest" : "hover:bg-white/10");
 
   const load = useCallback(async () => {
     setError("");
@@ -55,7 +64,8 @@ export default function App() {
       <aside className="bg-navy p-5 text-white md:w-60">
         <p className="text-xl font-semibold">EcoAudit AI</p>
         <nav className="mt-6 space-y-1">
-          <p className="rounded bg-forest px-3 py-2">Dashboard</p>
+          <a href="#dashboard" className={link(!onCompliance)}>Dashboard</a>
+          <a href="#compliance" className={link(onCompliance)}>Compliance</a>
           {upcoming.map(([name, phase]) => (
             <p key={name} className="flex justify-between px-3 py-2 text-slate-400">
               {name}<span className="text-xs">Phase {phase}</span>
@@ -64,6 +74,8 @@ export default function App() {
         </nav>
       </aside>
       <main className="flex-1 p-6 md:p-10">
+        {onCompliance && <Compliance />}
+        <div hidden={onCompliance}>
         <h1 className="text-3xl font-semibold">System status</h1>
         <p className="mt-1 text-slate-600">Service health and your document library.</p>
         {error && <p role="alert" className="mt-4 text-red-700">{error}</p>}
@@ -88,6 +100,7 @@ export default function App() {
         <Audits />
         <Ask />
         <Documents />
+        </div>
       </main>
     </div>
   );

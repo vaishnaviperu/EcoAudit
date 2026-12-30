@@ -10,3 +10,5 @@ backend/app/agents/*.backup*
 backend/app/rag/*.bak
 backups/
 outputs/
+
+.env*
