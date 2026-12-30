@@ -33,7 +33,8 @@ def process(doc_id):
         doc.status = "processing"
         db.commit()
         try:
-            chunks = ingest.chunk(ingest.parse(path_for(doc)), s.chunk_size, s.chunk_overlap)
+            chunks = ingest.chunk(ingest.parse(path_for(doc)), s.chunk_size, s.chunk_overlap,
+                                  store.embed if s.chunk_strategy == "semantic" else None, s.semantic_threshold)
             if not chunks:
                 raise ValueError("No extractable text (scanned files need OCR)")
             store.index({"document_id": doc.id, "document_name": doc.filename, "owner_id": doc.owner_id,

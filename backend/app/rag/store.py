@@ -1,4 +1,4 @@
-import time, uuid
+import logging, re, time, uuid
 from functools import lru_cache
 from google import genai
 from google.genai import errors, types
@@ -59,7 +59,7 @@ def reranker():
     from fastembed.rerank.cross_encoder import TextCrossEncoder
     return TextCrossEncoder(get_settings().reranker_model)
 
-def search(query, top_k=5, **filters):
+def search(query, top_k=5, expansions=(), **filters):
     db, name = _collection()
     flt = _filter(**filters)
     corpus, offset = [], None
@@ -70,21 +70,27 @@ def search(query, top_k=5, **filters):
             break
     if not corpus:
         return []
-    dense = db.query_points(name, query=embed([query], "RETRIEVAL_QUERY")[0],
-                            query_filter=flt, limit=20).points
-    tokens = [p.payload["text"].lower().split() for p in corpus]
-    terms = query.lower().split()
-    scores = BM25Okapi(tokens).get_scores(terms)
-    keyword = [corpus[i] for i in sorted(range(len(corpus)), key=lambda i: -scores[i])
-               if set(terms) & set(tokens[i])][:20]
+    queries = [query, *expansions]
+    tokens = [re.findall(r"\w+", p.payload["text"].lower()) for p in corpus]
+    bm25 = BM25Okapi(tokens)
+    rankings = []
+    for text, vector in zip(queries, embed(queries, "RETRIEVAL_QUERY")):
+        rankings.append(db.query_points(name, query=vector, query_filter=flt, limit=20).points)
+        terms = re.findall(r"\w+", text.lower())
+        scores = bm25.get_scores(terms)
+        rankings.append([corpus[i] for i in sorted(range(len(corpus)), key=lambda i: -scores[i])
+                         if set(terms) & set(tokens[i])][:20])
     fused, payloads = {}, {}
-    for ranking in (dense, keyword):
+    for ranking in rankings:
         for rank, p in enumerate(ranking, 1):
             fused[p.id] = fused.get(p.id, 0) + 1 / (60 + rank)
             payloads[p.id] = p.payload
     hits = [{**payloads[i], "score": s} for i, s in sorted(fused.items(), key=lambda x: -x[1])][:20]
     if get_settings().rerank_enabled and hits:
-        for h, s in zip(hits, reranker().rerank(query, [h["text"] for h in hits])):
-            h["score"] = float(s)
-        hits.sort(key=lambda h: -h["score"])
+        try:
+            for h, score in zip(hits, list(reranker().rerank(query, [h["text"] for h in hits]))):
+                h["score"] = float(score)
+            hits.sort(key=lambda h: -h["score"])
+        except Exception:
+            logging.getLogger(__name__).exception("Reranker failed; using fused order")
     return hits[:top_k]

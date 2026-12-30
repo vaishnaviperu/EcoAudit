@@ -1,4 +1,5 @@
 import Documents from "./Documents";
+import Ask from "./Ask";
 import { useCallback, useEffect, useState } from "react";
 
 type Ready = { checks: Record<string, string> };
@@ -83,6 +84,7 @@ export default function App() {
         </div>
         <p role="status" className="mt-3">{gemini}</p>
         {info && <p className="mt-6 text-sm text-slate-500">Version {info.version}, model {info.gemini_model}</p>}
+        <Ask />
         <Documents />
       </main>
     </div>

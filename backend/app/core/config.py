@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     max_upload_mb: int = 20
     chunk_size: int = 1500
     chunk_overlap: int = 200
+    chunk_strategy: str = "structure"
+    semantic_threshold: float = 0.6
+    query_rewrite: bool = True
     rerank_enabled: bool = True
     reranker_model: str = "BAAI/bge-reranker-base"
     cors_origins: str = "http://localhost:5173"
