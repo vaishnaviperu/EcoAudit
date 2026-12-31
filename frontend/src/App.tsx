@@ -2,6 +2,7 @@ import Documents from "./Documents";
 import Ask from "./Ask";
 import Audits from "./Audits";
 import Compliance from "./Compliance";
+import Workflow from "./Workflow";
 import { useCallback, useEffect, useState } from "react";
 
 type Ready = { checks: Record<string, string> };
@@ -23,6 +24,8 @@ export default function App() {
     return () => removeEventListener("hashchange", change);
   }, []);
   const onCompliance = page === "#compliance";
+  const onWorkflow = page === "#workflow";
+  const onDashboard = !onCompliance && !onWorkflow;
   const link = (active: boolean) => "block rounded px-3 py-2 " + (active ? "bg-forest" : "hover:bg-white/10");
 
   const load = useCallback(async () => {
@@ -64,8 +67,9 @@ export default function App() {
       <aside className="bg-navy p-5 text-white md:w-60">
         <p className="text-xl font-semibold">EcoAudit AI</p>
         <nav className="mt-6 space-y-1">
-          <a href="#dashboard" className={link(!onCompliance)}>Dashboard</a>
+          <a href="#dashboard" className={link(onDashboard)}>Dashboard</a>
           <a href="#compliance" className={link(onCompliance)}>Compliance</a>
+          <a href="#workflow" className={link(onWorkflow)}>Workflow</a>
           {upcoming.map(([name, phase]) => (
             <p key={name} className="flex justify-between px-3 py-2 text-slate-400">
               {name}<span className="text-xs">Phase {phase}</span>
@@ -75,7 +79,8 @@ export default function App() {
       </aside>
       <main className="flex-1 p-6 md:p-10">
         {onCompliance && <Compliance />}
-        <div hidden={onCompliance}>
+        {onWorkflow && <Workflow />}
+        <div hidden={!onDashboard}>
         <h1 className="text-3xl font-semibold">System status</h1>
         <p className="mt-1 text-slate-600">Service health and your document library.</p>
         {error && <p role="alert" className="mt-4 text-red-700">{error}</p>}

@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import JSON, ForeignKey, String, Text, UniqueConstraint, func
+from sqlalchemy import JSON, ForeignKey, String, Text, UniqueConstraint, event, func
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.session import Base
 
@@ -10,6 +10,7 @@ class Document(Base):
     owner_id: Mapped[str] = mapped_column(String(36), default="local", index=True)
     filename: Mapped[str] = mapped_column(String(255))
     sha256: Mapped[str] = mapped_column(String(64))
+    provenance: Mapped[str] = mapped_column(String(30), default="user_submitted", server_default="user_submitted")
     category: Mapped[str] = mapped_column(String(30))
     jurisdiction: Mapped[str] = mapped_column(String(100), default="")
     version: Mapped[str] = mapped_column(String(50), default="")
@@ -65,4 +66,67 @@ class RiskAssessment(Base):
     score: Mapped[float | None] = mapped_column(default=None)
     level: Mapped[str] = mapped_column(String(15))
     rationale: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(80), unique=True)
+    password: Mapped[str] = mapped_column(String(200))
+    role: Mapped[str] = mapped_column(String(20))
+
+class LoginSession(Base):
+    __tablename__ = "login_sessions"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    expires: Mapped[datetime]
+
+class Item(Base):
+    """A corrective action (kind=action) or additional evidence request (kind=request)."""
+    __tablename__ = "workflow_items"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))
+    finding_id: Mapped[int] = mapped_column(ForeignKey("compliance_findings.id"), index=True)
+    status: Mapped[str] = mapped_column(String(30))
+    origin: Mapped[str] = mapped_column(String(5), default="human")
+    data: Mapped[dict] = mapped_column(JSON)
+    created_by: Mapped[str] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+class Event(Base):
+    """Append-only approval history."""
+    __tablename__ = "approval_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))
+    target_id: Mapped[str] = mapped_column(String(36), index=True)
+    username: Mapped[str] = mapped_column(String(80))
+    role: Mapped[str] = mapped_column(String(20))
+    decision: Mapped[str] = mapped_column(String(30))
+    comment: Mapped[str] = mapped_column(Text)
+    previous: Mapped[str] = mapped_column(String(30))
+    new: Mapped[str] = mapped_column(String(30))
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+def _immutable(*_):
+    raise ValueError("Approval history is immutable")
+
+event.listen(Event, "before_update", _immutable)
+event.listen(Event, "before_delete", _immutable)
+
+class FindingReassessment(Base):
+    """Append-only history of evidence-based compliance reassessments."""
+    __tablename__ = "finding_reassessments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    finding_id: Mapped[int] = mapped_column(ForeignKey("compliance_findings.id"), index=True)
+    document_id: Mapped[str] = mapped_column(ForeignKey("documents.id"))
+    status: Mapped[str] = mapped_column(String(30))
+    explanation: Mapped[str] = mapped_column(Text)
+    missing: Mapped[list] = mapped_column(JSON, default=list)
+    citations: Mapped[list] = mapped_column(JSON, default=list)
+    reviewer: Mapped[str] = mapped_column(String(80))
+    reviewer_comment: Mapped[str] = mapped_column(Text, default="")
+    review_status: Mapped[str] = mapped_column(String(20), default="pending")
+    decided_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    decision_comment: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
