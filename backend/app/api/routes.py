@@ -1,5 +1,6 @@
 import logging
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
+from app.api.admin import guard
 from app.core.config import get_settings
 from app.db import session
 from app.services import gemini, qdrant
@@ -32,7 +33,7 @@ def info():
             "gemini_model": s.gemini_model,
             "gemini_configured": bool(s.gemini_api_key.get_secret_value())}
 
-@router.post("/system/gemini-check")
+@router.post("/system/gemini-check", dependencies=[Depends(guard)])
 def gemini_check():
     try:
         return {"status": "ok", "reply": gemini.check_gemini()}

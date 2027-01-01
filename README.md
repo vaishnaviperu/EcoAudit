@@ -33,3 +33,9 @@ See PHASE2_COMPLETION_REPORT.md.
 
 ## Phase 4
 Compliance records and risk history: see PHASE4_REPORT.md.
+
+## Phase 6: frontend
+Upgrade: back up the database, then `docker compose up --build -d` (migration 0008). Never use `down -v`.
+First reviewer: `docker compose exec backend python -m app.create_user NAME reviewer`.
+Self-registered accounts are read-only (viewer); a reviewer changes roles on the Organisation page.
+Set ALLOW_REGISTRATION=false to disable registration. All data APIs now require sign-in.

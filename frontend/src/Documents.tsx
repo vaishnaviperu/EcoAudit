@@ -1,3 +1,4 @@
+import { apiFetch } from "./api";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 
 type Doc = { id: string; filename: string; status: string; chunks: number; error: string };
@@ -9,7 +10,7 @@ export default function Documents() {
   const [message, setMessage] = useState("");
 
   async function call(url: string, init?: RequestInit) {
-    const r = await fetch("/api/v1" + url, init);
+    const r = await apiFetch("/api/v1" + url, init);
     if (!r.ok) {
       const body = await r.json().catch(() => ({}));
       throw new Error(typeof body.detail === "string" ? body.detail : "Request failed");

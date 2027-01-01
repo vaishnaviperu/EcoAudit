@@ -1,3 +1,4 @@
+import { apiFetch } from "./api";
 import { FormEvent, useState } from "react";
 
 type Result = {
@@ -18,7 +19,7 @@ export default function Ask() {
     const body = Object.fromEntries(new FormData(e.currentTarget));
     setBusy(true); setError(""); setResult(undefined);
     try {
-      const r = await fetch("/api/v1/rag/query", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const r = await apiFetch("/api/v1/rag/query", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const data = await r.json();
       if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Check your question and try again.");
       setResult(data);

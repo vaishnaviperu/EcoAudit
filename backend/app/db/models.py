@@ -1,10 +1,15 @@
 from datetime import datetime
-from sqlalchemy import JSON, ForeignKey, String, Text, UniqueConstraint, event, func
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, String, Text, UniqueConstraint, event, func
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.session import Base
 
 class Document(Base):
     __tablename__ = "documents"
+    organisation_id: Mapped[int] = mapped_column(
+        ForeignKey("organisation.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
     __table_args__ = (UniqueConstraint("owner_id", "sha256"),)
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     owner_id: Mapped[str] = mapped_column(String(36), default="local", index=True)
@@ -22,6 +27,11 @@ class Document(Base):
 
 class AuditRun(Base):
     __tablename__ = "audit_runs"
+    organisation_id: Mapped[int] = mapped_column(
+        ForeignKey("organisation.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     owner_id: Mapped[str] = mapped_column(String(36), index=True)
     objective: Mapped[str] = mapped_column(Text)
@@ -33,6 +43,11 @@ class AuditRun(Base):
 
 class AgentExecution(Base):
     __tablename__ = "agent_executions"
+    organisation_id: Mapped[int] = mapped_column(
+        ForeignKey("organisation.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     audit_id: Mapped[str] = mapped_column(ForeignKey("audit_runs.id"), index=True)
     agent: Mapped[str] = mapped_column(String(40))
@@ -45,6 +60,11 @@ class AgentExecution(Base):
 class ComplianceFinding(Base):
     """One requirement and its assessment; keeps source excerpts even if a document is deleted."""
     __tablename__ = "compliance_findings"
+    organisation_id: Mapped[int] = mapped_column(
+        ForeignKey("organisation.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     audit_id: Mapped[str] = mapped_column(ForeignKey("audit_runs.id"), index=True)
     ref: Mapped[str] = mapped_column(String(10))
@@ -59,6 +79,11 @@ class ComplianceFinding(Base):
 class RiskAssessment(Base):
     """Append-only history."""
     __tablename__ = "risk_assessments"
+    organisation_id: Mapped[int] = mapped_column(
+        ForeignKey("organisation.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     finding_id: Mapped[int] = mapped_column(ForeignKey("compliance_findings.id"), index=True)
     origin: Mapped[str] = mapped_column(String(10))
@@ -74,6 +99,9 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(80), unique=True)
     password: Mapped[str] = mapped_column(String(200))
     role: Mapped[str] = mapped_column(String(20))
+    is_platform_admin: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
 
 class LoginSession(Base):
     __tablename__ = "login_sessions"
@@ -84,6 +112,11 @@ class LoginSession(Base):
 class Item(Base):
     """A corrective action (kind=action) or additional evidence request (kind=request)."""
     __tablename__ = "workflow_items"
+    organisation_id: Mapped[int] = mapped_column(
+        ForeignKey("organisation.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     kind: Mapped[str] = mapped_column(String(10))
     finding_id: Mapped[int] = mapped_column(ForeignKey("compliance_findings.id"), index=True)
@@ -96,6 +129,11 @@ class Item(Base):
 class Event(Base):
     """Append-only approval history."""
     __tablename__ = "approval_events"
+    organisation_id: Mapped[int] = mapped_column(
+        ForeignKey("organisation.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     kind: Mapped[str] = mapped_column(String(10))
     target_id: Mapped[str] = mapped_column(String(36), index=True)
@@ -117,6 +155,11 @@ event.listen(Event, "before_delete", _immutable)
 class FindingReassessment(Base):
     """Append-only history of evidence-based compliance reassessments."""
     __tablename__ = "finding_reassessments"
+    organisation_id: Mapped[int] = mapped_column(
+        ForeignKey("organisation.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     finding_id: Mapped[int] = mapped_column(ForeignKey("compliance_findings.id"), index=True)
     document_id: Mapped[str] = mapped_column(ForeignKey("documents.id"))
@@ -130,3 +173,67 @@ class FindingReassessment(Base):
     decided_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
     decision_comment: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+class Organisation(Base):
+    __tablename__ = "organisation"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    jurisdiction: Mapped[str] = mapped_column(String(100), default="")
+    slug: Mapped[str] = mapped_column(String(100), unique=True, index=True)
+    status: Mapped[str] = mapped_column(
+        String(20), default="active", server_default="active"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class OrganisationMembership(Base):
+    __tablename__ = "organisation_memberships"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "organisation_id",
+            name="uq_membership_user_organisation",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    organisation_id: Mapped[int] = mapped_column(
+        ForeignKey("organisation.id", ondelete="CASCADE"), index=True
+    )
+    role: Mapped[str] = mapped_column(String(30))
+    status: Mapped[str] = mapped_column(
+        String(20), default="active", server_default="active"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class OrganisationInvitation(Base):
+    __tablename__ = "organisation_invitations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organisation_id: Mapped[int] = mapped_column(
+        ForeignKey("organisation.id", ondelete="CASCADE"), index=True
+    )
+    email: Mapped[str] = mapped_column(String(255), index=True)
+    role: Mapped[str] = mapped_column(String(30))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    invited_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    accepted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )

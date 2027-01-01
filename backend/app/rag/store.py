@@ -77,15 +77,30 @@ def _filter(**values):
                           for k, v in values.items() if v])
 
 def index(meta, chunks):
+    if not meta.get("organisation_id"):
+        raise ValueError("Document organisation_id is required for indexing")
+
     vectors = embed([c["text"] for c in chunks])
     db, name = _collection()
     db.upsert(name, [q.PointStruct(
         id=str(uuid.uuid5(uuid.UUID(meta["document_id"]), str(i))),
         vector=v, payload={**meta, **c}) for i, (c, v) in enumerate(zip(chunks, vectors))])
 
-def remove(document_id):
+
+def remove(document_id, organisation_id):
+    if not organisation_id:
+        raise ValueError("organisation_id is required for deletion")
+
     db, name = _collection()
-    db.delete(name, q.FilterSelector(filter=_filter(document_id=document_id)))
+    db.delete(
+        name,
+        q.FilterSelector(
+            filter=_filter(
+                document_id=document_id,
+                organisation_id=organisation_id,
+            )
+        ),
+    )
 
 @lru_cache
 def reranker():

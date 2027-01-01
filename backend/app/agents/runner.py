@@ -30,8 +30,13 @@ def run(audit_id, mode="start", decision=None):
         try:
             with checkpointer() as saver:
                 graph = build(saver)
-                payload = {"audit_id": audit.id, "owner_id": audit.owner_id,
-                           "objective": audit.objective, "jurisdiction": audit.jurisdiction}
+                payload = {
+                    "audit_id": audit.id,
+                    "owner_id": audit.owner_id,
+                    "organisation_id": audit.organisation_id,
+                    "objective": audit.objective,
+                    "jurisdiction": audit.jurisdiction,
+                }
                 if mode == "resume":
                     payload = Command(resume=decision)
                 elif mode == "retry" and graph.get_state(config).next:
