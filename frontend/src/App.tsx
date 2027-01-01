@@ -1,111 +1,94 @@
-import Documents from "./Documents";
+import { FormEvent, useEffect, useState } from "react";
+import { BookOpen, ClipboardCheck, FileText, Gauge, ListChecks, LogOut, Search, Settings as Cog, ShieldAlert } from "lucide-react";
+import { api, User } from "./api";
 import Ask from "./Ask";
 import Audits from "./Audits";
 import Compliance from "./Compliance";
+import Documents from "./Documents";
 import Workflow from "./Workflow";
-import { useCallback, useEffect, useState } from "react";
+import { Dashboard, Reports, Risks, Settings } from "./pages";
 
-type Ready = { checks: Record<string, string> };
-type Info = { version: string; gemini_model: string; gemini_configured: boolean };
+const PAGES = [
+  ["dashboard", "Dashboard", Gauge], ["knowledge", "Knowledge base", BookOpen], ["audits", "Audits", Search],
+  ["compliance", "Findings", ClipboardCheck], ["risks", "Risks", ShieldAlert], ["workflow", "Actions and approvals", ListChecks],
+  ["reports", "Reports", FileText], ["settings", "Organisation", Cog],
+] as const;
 
-const upcoming = [["Corrective actions", 4], ["Reports", 4], ["Settings", 4]] as const;
-
-export default function App() {
-  const [info, setInfo] = useState<Info>();
-  const [ready, setReady] = useState<Ready>();
-  const [error, setError] = useState("");
-  const [gemini, setGemini] = useState("");
+function SignIn({ done }: { done: (u: User) => void }) {
+  const [register, setRegister] = useState(false);
+  const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-
-  const [page, setPage] = useState(location.hash);
-  useEffect(() => {
-    const change = () => setPage(location.hash);
-    addEventListener("hashchange", change);
-    return () => removeEventListener("hashchange", change);
-  }, []);
-  const onCompliance = page === "#compliance";
-  const onWorkflow = page === "#workflow";
-  const onDashboard = !onCompliance && !onWorkflow;
-  const link = (active: boolean) => "block rounded px-3 py-2 " + (active ? "bg-forest" : "hover:bg-white/10");
-
-  const load = useCallback(async () => {
-    setError("");
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const body = Object.fromEntries(new FormData(e.currentTarget));
+    setBusy(true); setMessage("");
     try {
-      const [i, r] = await Promise.all([fetch("/api/v1/system/info"), fetch("/api/v1/health/ready")]);
-      if (!i.ok || (!r.ok && r.status !== 503)) throw new Error();
-      setInfo(await i.json());
-      setReady(await r.json());
-    } catch {
-      setInfo(undefined);
-      setReady(undefined);
-      setError("Can't reach the backend. Start it on port 8000, then refresh.");
-    }
-  }, []);
-  useEffect(() => { load(); }, [load]);
-
-  async function testGemini() {
-    setBusy(true);
-    try {
-      const r = await fetch("/api/v1/system/gemini-check", { method: "POST" });
-      const body = await r.json();
-      setGemini(r.ok ? "Gemini replied: " + body.reply : body.detail);
-    } catch {
-      setGemini("Can't reach the backend.");
+      if (register) await api("/auth/register", "POST", body);
+      const u = await api<User & { token: string }>("/auth/login", "POST", body);
+      sessionStorage.setItem("token", u.token);
+      done(u);
+    } catch (x) {
+      setMessage((x as Error).message);
     }
     setBusy(false);
   }
+  const field = "w-full rounded border border-slate-400 px-3 py-2";
+  return (
+    <main className="grid min-h-screen place-items-center bg-navy p-4 font-sans text-navy">
+      <form onSubmit={submit} className="w-full max-w-sm space-y-3 rounded bg-paper p-6">
+        <h1 className="text-2xl font-semibold">EcoAudit AI</h1>
+        <label className="block">Username<input name="username" required minLength={3} autoComplete="username" className={field} /></label>
+        <label className="block">Password<input name="password" type="password" required minLength={register ? 10 : 1} autoComplete={register ? "new-password" : "current-password"} className={field} /></label>
+        <button disabled={busy} className="w-full rounded bg-forest py-2 font-semibold text-white disabled:opacity-50">{register ? "Create account" : "Sign in"}</button>
+        <p role="alert" className="text-red-700">{message}</p>
+        <button type="button" className="underline" onClick={() => setRegister(!register)}>{register ? "I have an account" : "Register (read-only access)"}</button>
+      </form>
+    </main>
+  );
+}
 
-  const rows = [
-    ["PostgreSQL", ready?.checks.database ?? "unknown"],
-    ["Qdrant", ready?.checks.qdrant ?? "unknown"],
-    ["Gemini API key", info ? (info.gemini_configured ? "set" : "missing") : "unknown"],
-  ];
-  const button = "rounded border px-4 py-2 font-semibold disabled:opacity-50";
+export default function App() {
+  const [user, setUser] = useState<User>();
+  const [checking, setChecking] = useState(!!sessionStorage.getItem("token"));
+  const [hash, setHash] = useState(location.hash);
+  useEffect(() => {
+    const change = () => setHash(location.hash);
+    addEventListener("hashchange", change);
+    if (checking) api<User>("/auth/me").then(setUser).catch(() => {}).finally(() => setChecking(false));
+    return () => removeEventListener("hashchange", change);
+  }, []);
+  if (checking) return <p role="status" className="p-6">Loading</p>;
+  if (!user) return <SignIn done={setUser} />;
+  const page = PAGES.find(([id]) => "#" + id === hash) ?? PAGES[0];
 
+  async function signOut() {
+    await api("/auth/logout", "POST").catch(() => {});
+    sessionStorage.removeItem("token");
+    setUser(undefined);
+  }
   return (
     <div className="min-h-screen bg-paper font-sans text-navy md:flex">
-      <aside className="bg-navy p-5 text-white md:w-60">
+      <aside className="bg-navy p-4 text-white md:w-60 md:shrink-0">
         <p className="text-xl font-semibold">EcoAudit AI</p>
-        <nav className="mt-6 space-y-1">
-          <a href="#dashboard" className={link(onDashboard)}>Dashboard</a>
-          <a href="#compliance" className={link(onCompliance)}>Compliance</a>
-          <a href="#workflow" className={link(onWorkflow)}>Workflow</a>
-          {upcoming.map(([name, phase]) => (
-            <p key={name} className="flex justify-between px-3 py-2 text-slate-400">
-              {name}<span className="text-xs">Phase {phase}</span>
-            </p>
+        <nav className="mt-4 flex flex-wrap gap-1 md:flex-col">
+          {PAGES.map(([id, name, Icon]) => (
+            <a key={id} href={"#" + id} aria-current={id === page[0] ? "page" : undefined} className={"flex items-center gap-2 rounded px-3 py-2 " + (id === page[0] ? "bg-forest" : "hover:bg-white/10")}>
+              <Icon size={18} aria-hidden />{name}
+            </a>
           ))}
+          <button onClick={signOut} className="flex items-center gap-2 px-3 py-2 text-slate-300"><LogOut size={18} aria-hidden />Sign out {user.username} ({user.role})</button>
         </nav>
       </aside>
-      <main className="flex-1 p-6 md:p-10">
-        {onCompliance && <Compliance />}
-        {onWorkflow && <Workflow />}
-        <div hidden={!onDashboard}>
-        <h1 className="text-3xl font-semibold">System status</h1>
-        <p className="mt-1 text-slate-600">Service health and your document library.</p>
-        {error && <p role="alert" className="mt-4 text-red-700">{error}</p>}
-        <table className="mt-6 w-full max-w-xl border-t border-line">
-          <tbody>
-            {rows.map(([name, state]) => (
-              <tr key={name} className="border-b border-line">
-                <td className="py-3">{name}</td>
-                <td className={"text-right font-semibold " + (state === "up" || state === "set" ? "text-forest" : "text-amber-700")}>{state}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <div className="mt-6 flex gap-3">
-          <button onClick={load} className={button + " border-line"}>Refresh status</button>
-          <button onClick={testGemini} disabled={busy} className={button + " border-forest bg-forest text-white"}>
-            {busy ? "Testing Gemini" : "Test Gemini"}
-          </button>
-        </div>
-        <p role="status" className="mt-3">{gemini}</p>
-        {info && <p className="mt-6 text-sm text-slate-500">Version {info.version}, model {info.gemini_model}</p>}
-        <Audits />
-        <Ask />
-        <Documents />
-        </div>
+      <main className="min-w-0 flex-1 p-4 md:p-8">
+        {page[0] !== "compliance" && page[0] !== "workflow" && <h1 className="mb-4 text-3xl font-semibold">{page[1]}</h1>}
+        {page[0] === "dashboard" && <Dashboard />}
+        {page[0] === "knowledge" && <><Documents /><Ask /></>}
+        {page[0] === "audits" && <Audits />}
+        {page[0] === "compliance" && <Compliance />}
+        {page[0] === "risks" && <Risks />}
+        {page[0] === "workflow" && <Workflow />}
+        {page[0] === "reports" && <Reports />}
+        {page[0] === "settings" && <Settings user={user} />}
       </main>
     </div>
   );

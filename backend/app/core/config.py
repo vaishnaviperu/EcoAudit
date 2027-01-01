@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     query_rewrite: bool = True
     rerank_enabled: bool = True
     reranker_model: str = "BAAI/bge-reranker-base"
+    allow_registration: bool = True
     cors_origins: str = "http://localhost:5173"
     timeout_seconds: int = 15
 

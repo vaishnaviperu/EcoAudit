@@ -6,7 +6,7 @@ from app.agents import graph as g
 from app.compliance.records import save
 from app.compliance.scoring import score_risk
 from app.db import session
-from app.db.models import AuditRun, Base
+from app.db.models import AuditRun, Base, Organisation
 from app.main import app
 from eval.run_scenarios import SCENARIOS, run
 
@@ -39,7 +39,9 @@ def test_persistence_traceability_and_history(tmp_path, monkeypatch):
               "findings": [{"requirement_id": "R1", "requirement": "x", "status": "potential_gap",
                             "explanation": "y", "citations": [source, {"document_name": "a"}, {"document_name": "b"}]}]}
     with session.SessionLocal() as db:
-        audit = AuditRun(id="a", owner_id="local", objective="o", result=result)
+        db.add(Organisation(id=1, name="Test Organisation", slug="test-organisation", status="active"))
+        db.flush()
+        audit = AuditRun(id="a", organisation_id=1, owner_id="local", objective="o", result=result)
         db.add(audit)
         save(db, audit)
         save(db, audit)

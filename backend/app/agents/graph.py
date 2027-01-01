@@ -15,6 +15,7 @@ from app.rag import answer, store
 class State(TypedDict, total=False):
     audit_id: str
     owner_id: str
+    organisation_id: int
     objective: str
     jurisdiction: str
     topics: list[str]
@@ -636,7 +637,11 @@ def tracked(name, fn):
     """Record every attempt, including retries and failures."""
     def node(state):
         with session.SessionLocal() as db:
-            run = AgentExecution(audit_id=state["audit_id"], agent=name)
+            run = AgentExecution(
+                audit_id=state["audit_id"],
+                organisation_id=state["organisation_id"],
+                agent=name,
+            )
             db.add(run)
             db.commit()
             try:

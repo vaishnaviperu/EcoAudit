@@ -1,3 +1,4 @@
+import { apiFetch } from "./api";
 import { useCallback, useEffect, useState } from "react";
 
 type Audit = {
@@ -53,7 +54,7 @@ const field = "rounded border border-line bg-white px-3 py-2";
 const button = "rounded px-4 py-2 font-semibold disabled:opacity-50";
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch("/api/v1" + url, init);
+  const response = await apiFetch("/api/v1" + url, init);
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new Error(typeof data.detail === "string" ? data.detail : "Request failed");

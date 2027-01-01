@@ -1,3 +1,4 @@
+import { apiFetch } from "./api";
 import { FormEvent, useEffect, useState } from "react";
 
 type Row = { id: number; kind?: string; finding_id?: number; status: string; allowed: string[]; description?: string; requirement?: string; classification?: string; origin?: string; role?: string; due_date?: string | null; priority?: string; overdue?: boolean; audit_id?: string };
@@ -28,7 +29,7 @@ const words = (s: string) => s.replace(/_/g, " ");
 
 async function api(url: string, method = "GET", body?: object) {
   const token = sessionStorage.getItem("token");
-  const r = await fetch("/api/v1" + url, {
+  const r = await apiFetch("/api/v1" + url, {
     method,
     headers: {
       "Content-Type": "application/json",

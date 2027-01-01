@@ -5,7 +5,7 @@ from reportlab.lib import colors
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Table, TableStyle
 from sqlalchemy import select
-from app.db.models import ComplianceFinding, Event, Item, RiskAssessment
+from app.db.models import Organisation, ComplianceFinding, Event, Item, RiskAssessment
 
 def build(db, audit):
     styles = getSampleStyleSheet()
@@ -24,14 +24,14 @@ def build(db, audit):
                                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e8ece7"))]))
         story.append(table)
 
-    findings = list(db.scalars(select(ComplianceFinding).where(ComplianceFinding.audit_id == audit.id)
+    findings = list(db.scalars(select(ComplianceFinding).where(ComplianceFinding.audit_id == audit.id, ComplianceFinding.organisation_id == audit.organisation_id)
                                .order_by(ComplianceFinding.id)))
     ids = [f.id for f in findings]
-    items = list(db.scalars(select(Item).where(Item.finding_id.in_(ids)).order_by(Item.id)))
+    items = list(db.scalars(select(Item).where(Item.finding_id.in_(ids), Item.organisation_id == audit.organisation_id).order_by(Item.id)))
     risks = {r.finding_id: r for r in db.scalars(
-        select(RiskAssessment).where(RiskAssessment.finding_id.in_(ids)).order_by(RiskAssessment.id))}
+        select(RiskAssessment).where(RiskAssessment.finding_id.in_(ids), RiskAssessment.organisation_id == audit.organisation_id).order_by(RiskAssessment.id))}
     targets = {("audit", audit.id)} | {("finding", str(i)) for i in ids} | {(i.kind, str(i.id)) for i in items}
-    events = [e for e in db.scalars(select(Event).order_by(Event.id)) if (e.kind, e.target_id) in targets]
+    events = [e for e in db.scalars(select(Event).where(Event.organisation_id == audit.organisation_id).order_by(Event.id)) if (e.kind, e.target_id) in targets]
     review = {e.target_id: e.new for e in events if e.kind == "finding"}
     counts = {s: sum(f.status == s for f in findings) for s in sorted({f.status for f in findings})}
     ref = lambda s: f"{s.get('document_name')} p.{s.get('page') or '-'} {s.get('section') or ''}"
@@ -41,7 +41,7 @@ def build(db, audit):
     section("1. Executive summary", ["Findings", "By classification", "Human-approved findings"],
             [[len(findings), ", ".join(f"{k}: {v}" for k, v in counts.items()) or "none",
               sum(v == "approved" for v in review.values())]])
-    section("2. Organisation details", ["Organisation"], [["Not recorded in this system"]])
+    section("2. Organisation details", ["Organisation"], [[getattr(db.get(Organisation, audit.organisation_id), "name", "Not recorded")]])
     section("3. Audit scope", ["Objective", "Jurisdiction"], [[audit.objective, audit.jurisdiction or "Not specified"]])
     section("4. Regulatory references", ["Finding", "Source", "Version / effective date"],
             [[f.id, ref(f.source), f"{f.source.get('version') or '-'} / {f.source.get('effective_date') or '-'}"]

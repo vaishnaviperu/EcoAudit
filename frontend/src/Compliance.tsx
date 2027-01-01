@@ -1,3 +1,4 @@
+import { apiFetch } from "./api";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 
 const DOMAINS = ["waste", "water", "air", "energy", "reporting", "other"];
@@ -17,7 +18,7 @@ type Summary = { total: number; risk_assessed: number; risk_levels: Record<strin
 type Audit = { id: string; objective: string };
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
-  const r = await fetch("/api/v1" + url, init);
+  const r = await apiFetch("/api/v1" + url, init);
   if (!r.ok) throw new Error(`Request failed (${r.status}). Check that the backend is running, then retry.`);
   return r.json();
 }

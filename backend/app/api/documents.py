@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.db import session
 from app.db.models import Document
+from app.workflow.auth import current_organisation
 from app.rag import ingest, store
 
 router = APIRouter()
@@ -22,9 +23,14 @@ def out(d):
                                        "version", "effective_date", "provenance", "status",
                                        "chunks", "error", "created_at")}
 
-def find(db, doc_id):
-    doc = db.get(Document, doc_id)
-    if not doc or doc.owner_id != OWNER:
+def find(db, doc_id, organisation_id):
+    doc = db.scalar(
+        select(Document).where(
+            Document.id == doc_id,
+            Document.organisation_id == organisation_id,
+        )
+    )
+    if not doc:
         raise HTTPException(404, "Document not found")
     return doc
 
@@ -39,7 +45,9 @@ def process(doc_id):
                                   store.embed if s.chunk_strategy == "semantic" else None, s.semantic_threshold)
             if not chunks:
                 raise ValueError("No extractable text (scanned files need OCR)")
-            store.index({"document_id": doc.id, "document_name": doc.filename, "owner_id": doc.owner_id,
+            store.index({"document_id": doc.id, "document_name": doc.filename,
+                         "owner_id": doc.owner_id,
+                         "organisation_id": doc.organisation_id,
                          "category": doc.category, "jurisdiction": doc.jurisdiction,
                          "version": doc.version, "effective_date": doc.effective_date,
                          "provenance": doc.provenance}, chunks)
@@ -56,6 +64,7 @@ def upload(tasks: BackgroundTasks, file: UploadFile = File(...),
            version: str = Form("", max_length=50),
            effective_date: date | None = Form(None),
            provenance: str = Form("user_submitted", max_length=30),
+           membership=Depends(current_organisation),
            db: Session = Depends(session.get_db)):
     if provenance not in {"user_submitted", "synthetic_test"}:
         raise HTTPException(422, "Unsupported evidence provenance")
@@ -67,12 +76,22 @@ def upload(tasks: BackgroundTasks, file: UploadFile = File(...),
     if not data or len(data) > limit:
         raise HTTPException(413, "File is empty or too large")
     digest = hashlib.sha256(data).hexdigest()
-    old = db.scalar(select(Document).where(Document.owner_id == OWNER, Document.sha256 == digest))
+    old = db.scalar(
+        select(Document).where(
+            Document.organisation_id == membership.organisation_id,
+            Document.sha256 == digest,
+        )
+    )
     if old and old.status != "failed":
         raise HTTPException(409, f"Already uploaded as {old.filename}")
     if old:
-        delete(old.id, db)
-    doc = Document(id=str(uuid.uuid4()), owner_id=OWNER, filename=name, sha256=digest,
+        delete(old.id, membership, db)
+    doc = Document(
+                   id=str(uuid.uuid4()),
+                   owner_id=OWNER,
+                   organisation_id=membership.organisation_id,
+                   filename=name,
+                   sha256=digest,
                    category=category, jurisdiction=jurisdiction, version=version,
                    effective_date=effective_date.isoformat() if effective_date else "",
                    provenance=provenance)
@@ -84,29 +103,56 @@ def upload(tasks: BackgroundTasks, file: UploadFile = File(...),
     return out(doc)
 
 @router.get("/documents")
-def list_documents(db: Session = Depends(session.get_db)):
-    rows = db.scalars(select(Document).where(Document.owner_id == OWNER).order_by(Document.created_at.desc()))
+def list_documents(
+    membership=Depends(current_organisation),
+    db: Session = Depends(session.get_db),
+):
+    rows = db.scalars(
+        select(Document)
+        .where(Document.organisation_id == membership.organisation_id)
+        .order_by(Document.created_at.desc())
+    )
     return [out(d) for d in rows]
 
 @router.get("/documents/{doc_id}")
-def get_document(doc_id: str, db: Session = Depends(session.get_db)):
-    return out(find(db, doc_id))
+def get_document(
+    doc_id: str,
+    membership=Depends(current_organisation),
+    db: Session = Depends(session.get_db),
+):
+    return out(find(db, doc_id, membership.organisation_id))
 
 @router.delete("/documents/{doc_id}", status_code=204)
-def delete(doc_id: str, db: Session = Depends(session.get_db)):
-    doc = find(db, doc_id)
+def delete(
+    doc_id: str,
+    membership=Depends(current_organisation),
+    db: Session = Depends(session.get_db),
+):
+    doc = find(db, doc_id, membership.organisation_id)
     if doc.status == "processing":
         raise HTTPException(409, "Wait for processing to finish")
-    store.remove(doc.id)
+    store.remove(doc.id, doc.organisation_id)
     path_for(doc).unlink(missing_ok=True)
     db.delete(doc)
     db.commit()
 
 @router.get("/rag/search")
-def search(q: str = Query(min_length=2, max_length=500), top_k: int = Query(5, ge=1, le=20),
-           category: str = "", jurisdiction: str = "", version: str = ""):
+def search(
+    q: str = Query(min_length=2, max_length=500),
+    top_k: int = Query(5, ge=1, le=20),
+    category: str = "",
+    jurisdiction: str = "",
+    version: str = "",
+    membership=Depends(current_organisation),
+):
     try:
-        return store.search(q, top_k, owner_id=OWNER, category=category,
-                            jurisdiction=jurisdiction, version=version)
+        return store.search(
+            q,
+            top_k,
+            organisation_id=membership.organisation_id,
+            category=category,
+            jurisdiction=jurisdiction,
+            version=version,
+        )
     except ValueError as exc:
         raise HTTPException(503, str(exc))
