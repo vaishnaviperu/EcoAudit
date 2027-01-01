@@ -40,6 +40,9 @@ def upgrade():
             sa.Column("organisation_id", sa.Integer(), nullable=True),
         )
 
+        if table == "approval_events":
+            op.execute("ALTER TABLE approval_events DISABLE TRIGGER approval_events_locked")
+
         op.execute(
             sa.text(
                 f"UPDATE {table} "
@@ -47,6 +50,9 @@ def upgrade():
                 "WHERE organisation_id IS NULL"
             )
         )
+
+        if table == "approval_events":
+            op.execute("ALTER TABLE approval_events ENABLE TRIGGER approval_events_locked")
 
         remaining = connection.execute(
             sa.text(
