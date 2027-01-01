@@ -672,7 +672,7 @@ def build(checkpointer, retry_wait=5.0):
     g.add_edge(START, "orchestrator")
     g.add_edge("orchestrator", "researcher")
     g.add_conditional_edges("researcher", lambda s: [
-        Send("evidence_analyst", {"audit_id": s["audit_id"], "owner_id": s["owner_id"], "requirement": r})
+        Send("evidence_analyst", {"audit_id": s["audit_id"], "owner_id": s["owner_id"], "organisation_id": s["organisation_id"], "requirement": r})
         for r in s["requirements"]] or "approval", ["evidence_analyst", "approval"])
     g.add_edge("evidence_analyst", "applicability_assessor")
     g.add_edge("applicability_assessor", "auditor")
